@@ -27,7 +27,6 @@ const (
 	portalPartySmall  = 10
 	portalPartyFull   = 11
 	partyCreateType   = "P"
-	houseCreateType   = "H"
 	instanceSweepTick = time.Second
 )
 
@@ -66,14 +65,26 @@ func (s *Session) destinationZone(target uint16) uint16 {
 	return target
 }
 
+func (s *Session) crossesPrivateInstance(target uint16) bool {
+	if target == s.char.MapID {
+		return false
+	}
+	kind := mapCreateType(target)
+	return kind == partyCreateType || kind == guildHouseCreateType
+}
+
 // portalGate is the 0x020A checks for an instanced target map; 0 lets the
 // user through.
 func (s *Session) portalGate(target uint16) uint8 {
 	if s.char != nil && target == realMap(s.char.MapID) {
 		return 0
 	}
-	z, ok := mapConfig.Zones[target]
-	if !ok || z.CreateType != partyCreateType {
+	z := mapConfig.Zones[target]
+	if z.CreateType == guildHouseCreateType {
+		_, refusal := s.guildHouseEntry()
+		return refusal
+	}
+	if z.CreateType != partyCreateType {
 		return 0
 	}
 	if !partyOpen(z, grbNow()) {
@@ -125,14 +136,14 @@ var (
 // TickInstances is CWorldThread::Update's instance expiry. The GRB owns
 // its instances until the battle closes, even when the entire guild leaves.
 func TickInstances(now time.Time, log logPrinter) {
+	instanceExpiryMu.Lock()
+	defer instanceExpiryMu.Unlock()
 	realm.instanceMu.Lock()
 	zones := make(map[uint16]uint16, len(realm.instanceMaps))
 	for z, m := range realm.instanceMaps {
 		zones[z] = m
 	}
 	realm.instanceMu.Unlock()
-	instanceExpiryMu.Lock()
-	defer instanceExpiryMu.Unlock()
 	for z := range instanceExpiry {
 		if _, ok := zones[z]; !ok {
 			delete(instanceExpiry, z)

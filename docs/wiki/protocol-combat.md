@@ -202,7 +202,7 @@ func Op(payload []byte) Opcode {
 
 <details><summary>handleCharacterMove — server/internal/world/movement.go</summary>
 
-[Source definition](../../server/internal/world/movement.go#L156)
+[Source definition](../../server/internal/world/movement.go#L180)
 
 **Field operations in source order** — `packet.U16(p[3:])` → `packet.F32(p[5:])` → `packet.F32(p[9:])` → `packet.F32(p[13:])`.
 
@@ -270,9 +270,7 @@ func (s *Session) handleCharacterMove(p []byte) {
 	}
 	s.partyMove()
 	s.duelCheckMove()
-	// A gated map (0x020A refusals) is left to the explicit portal request.
-	if portal, ok := s.usablePortal(x, y, z, nil); ok && s.portalGate(portal.TargetMapID) == 0 {
-		s.applyTeleport(s.destinationZone(portal.TargetMapID), portal.TargetX, portal.TargetY, portal.TargetZ, "portal teleport")
+	if portal, ok := s.usablePortal(x, y, z, nil); ok && s.transferThroughPortal(portal, false) {
 		return
 	}
 	// CZone::MoveUser: a cell change updates the view first, then the move

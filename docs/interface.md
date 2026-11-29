@@ -788,3 +788,7 @@ The Guild Manager and Etin Manager use the purchase price, reserved upkeep
 and service levels and upgrade costs supplied by World. The client can start
 and use both windows without Npc/GuildHouse.SData. Use matching GX client
 and World builds. The warehouse in the guild house keeps its own rules.
+
+Travel to a guild-house map through a configured portal or gatekeeper uses the
+same private house as the guild teleport rune. Members must belong to a guild
+with a purchased, active house. Each guild shares one instance per house map.

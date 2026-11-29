@@ -5270,7 +5270,7 @@ Declarations: [packet.GuildHouseKeepEtin](../../server/internal/packet/packet.go
 
 **C→S receive adapters:** no direct mapping found; inspect source before assuming support or direction.
 
-**S→C serializers:** [houseStatusPacket (server/internal/world/guildhouse.go)](../../server/internal/world/guildhouse.go#L634)
+**S→C serializers:** [houseStatusPacket (server/internal/world/guildhouse.go)](../../server/internal/world/guildhouse.go#L668)
 
 **Client receive paths:** [applyGuild (internal/game/guild.go)](../../internal/game/guild.go#L126), [Apply (internal/game/state.go)](../../internal/game/state.go#L635)
 
@@ -5280,7 +5280,7 @@ These are the exact source serializers/decoders. Parameter names and assignments
 
 <details><summary>houseStatusPacket — server/internal/world/guildhouse.go</summary>
 
-[Source definition](../../server/internal/world/guildhouse.go#L634)
+[Source definition](../../server/internal/world/guildhouse.go#L668)
 
 **Field operations in source order** — `w.U32(v)` → `w.U8(off(guildHouse.ShopFactor[shop][level]))` → `w.U8(off(guildHouse.GateRate[min(g.npcLevel(guildNpcGate), 3)]))` → `w.U8(uint8(min(100, max(0, guildHouse.MixPercent[smith]))))` → `w.U8(off(guildHouse.MixRate[smith]))`.
 

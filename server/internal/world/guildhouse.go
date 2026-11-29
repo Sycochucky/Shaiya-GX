@@ -552,6 +552,40 @@ func (g *guild) settleGuildHouse() {
 	}
 }
 
+const (
+	guildHouseCreateType = "H"
+	portalHouseNotBought = 6 // SysMsg 8044
+	portalHouseSuspended = 8 // SysMsg 8045
+)
+
+// guildHouseEntry uses GX's existing ranking-independent house policy.
+func (s *Session) guildHouseEntry() (guildID uint32, refusal uint8) {
+	guildMu.Lock()
+	defer guildMu.Unlock()
+	id := s.char.ID
+	g := guildOfChar[id]
+	if g == nil || g.members[id] == nil || g.Country != s.faction || g.BuyHouse == 0 {
+		return 0, portalHouseNotBought
+	}
+	if g.UseHouse != 1 {
+		return 0, portalHouseSuspended
+	}
+	return g.ID, 0
+}
+
+// guildHouseInstance requires instanceExpiryMu through admission.
+func (s *Session) guildHouseInstance(mapID uint16, guildID uint32) (uint16, bool) {
+	if zone, ok := findInstance(mapID, guildID); ok {
+		return zone, true
+	}
+	zone, err := createInstance(mapID, guildID)
+	if err != nil {
+		s.logErr("open guild house instance", err)
+		return 0, false
+	}
+	return zone, true
+}
+
 // inGuildHouseZone is CMap::IsGuildHouseMap for the character's zone.
 func (s *Session) inGuildHouseZone() bool {
 	return s.char != nil && mapCreateType(s.char.MapID) == guildHouseCreateType

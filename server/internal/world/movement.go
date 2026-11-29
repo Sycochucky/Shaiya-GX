@@ -61,21 +61,25 @@ func (s *Session) syncPlayer() {
 // resurrection): moves the character, persists it, acks the client,
 // introduces it to viewers at the destination and refreshes visibility.
 func (s *Session) applyTeleport(mapID uint16, x, y, z float32, label string, gmDirect ...bool) bool {
-	if s.char == nil || !s.canEnterMap(mapID, s.char.Level) {
+	if s.char == nil {
 		return false
 	}
-	s.cancelTravelCast()
-	s.endMyShop()
-	s.closeMyShopView()
-	if !s.keepsMountAcrossTeleport(mapID, label) {
-		s.dismount()
+	if s.crossesPrivateInstance(mapID) {
+		instanceExpiryMu.Lock()
+		defer instanceExpiryMu.Unlock()
 	}
-	s.dash = nil
-	s.pendingCombo = nil
-	s.pendingSkill = nil
 	// /cmove may inspect the base map without joining a party/guild instance.
 	direct := (s.isAdmin || s.gmForced) && len(gmDirect) > 0 && gmDirect[0]
+	return s.teleportTo(mapID, x, y, z, label, direct)
+}
+
+// Callers entering a party or house instance hold instanceExpiryMu until the
+// character has been registered there.
+func (s *Session) teleportTo(mapID uint16, x, y, z float32, label string, direct bool) bool {
 	ch := s.char
+	if !s.canEnterMap(mapID, ch.Level) {
+		return false
+	}
 	// CWorld::GetZoneByMapID: a guild ranking map resolves to the guild's
 	// instance while the battle is open; without one the move fails.
 	if !direct && mapID != ch.MapID && mapCreateType(mapID) == grbCreateType {
@@ -95,6 +99,17 @@ func (s *Session) applyTeleport(mapID uint16, x, y, z float32, label string, gmD
 		}
 		mapID = zone
 	}
+	if !direct && mapID != ch.MapID && !isInstanceZone(mapID) && mapCreateType(mapID) == guildHouseCreateType {
+		guildID, refusal := s.guildHouseEntry()
+		if refusal != 0 {
+			return false
+		}
+		zone, ok := s.guildHouseInstance(mapID, guildID)
+		if !ok {
+			return false
+		}
+		mapID = zone
+	}
 	g, err := s.playerGeometry(mapID)
 	if err != nil {
 		s.log.Printf("GX Server teleport refused: %v", err)
@@ -106,6 +121,15 @@ func (s *Session) applyTeleport(mapID uint16, x, y, z float32, label string, gmD
 		return false
 	}
 	x, y, z = destination[0], destination[1], destination[2]
+	s.cancelTravelCast()
+	s.endMyShop()
+	s.closeMyShopView()
+	if !s.keepsMountAcrossTeleport(mapID, label) {
+		s.dismount()
+	}
+	s.dash = nil
+	s.pendingCombo = nil
+	s.pendingSkill = nil
 	changedZone := mapID != ch.MapID
 	changedMap := changedZone && realMap(mapID) != realMap(ch.MapID)
 	if changedZone && s.player != nil {
@@ -216,9 +240,7 @@ func (s *Session) handleCharacterMove(p []byte) {
 	}
 	s.partyMove()
 	s.duelCheckMove()
-	// A gated map (0x020A refusals) is left to the explicit portal request.
-	if portal, ok := s.usablePortal(x, y, z, nil); ok && s.portalGate(portal.TargetMapID) == 0 {
-		s.applyTeleport(s.destinationZone(portal.TargetMapID), portal.TargetX, portal.TargetY, portal.TargetZ, "portal teleport")
+	if portal, ok := s.usablePortal(x, y, z, nil); ok && s.transferThroughPortal(portal, false) {
 		return
 	}
 	// CZone::MoveUser: a cell change updates the view first, then the move
@@ -243,12 +265,29 @@ func (s *Session) handleEnteredPortal(index uint8) {
 		if !portal.Contains(s.char.PosX, s.char.PosY, s.char.PosZ) {
 			return
 		}
-		if r := s.portalGate(portal.TargetMapID); r != 0 {
-			s.send(buildPortalResult(index, r), "0x020A portal refused")
-			return
-		}
-		s.applyTeleport(s.destinationZone(portal.TargetMapID), portal.TargetX, portal.TargetY, portal.TargetZ, "explicit portal teleport")
+		s.transferThroughPortal(portal, true)
 	}
+}
+
+// Both portal entry paths use the same gates. For a private destination hold
+// them through admission, so simultaneous entrants observe the same occupancy.
+func (s *Session) transferThroughPortal(portal MapPortal, explicit bool) bool {
+	target := s.destinationZone(portal.TargetMapID)
+	if s.crossesPrivateInstance(target) {
+		instanceExpiryMu.Lock()
+		defer instanceExpiryMu.Unlock()
+	}
+	if r := s.portalGate(portal.TargetMapID); r != 0 {
+		if explicit {
+			s.send(buildPortalResult(portal.Index, r), "0x020A portal refused")
+		}
+		return false
+	}
+	label := "portal teleport"
+	if explicit {
+		label = "explicit portal teleport"
+	}
+	return s.teleportTo(target, portal.TargetX, portal.TargetY, portal.TargetZ, label, false)
 }
 
 func isTownCommand(message string) bool {

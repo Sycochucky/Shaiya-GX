@@ -8,7 +8,6 @@ import (
 )
 
 const specialTeleportRune = 47
-const guildHouseCreateType = "H"
 
 var teleportRunes map[int16][2]db.TeleportRuneDestination
 
@@ -47,18 +46,6 @@ func (s *Session) canCastTeleportRune() bool {
 	return ok && (z.CreateType == "" && !isInstanceZone(ch.MapID) || z.CreateType == guildHouseCreateType && isInstanceZone(ch.MapID))
 }
 
-func (s *Session) activeGuildHouse() uint32 {
-	guildMu.Lock()
-	defer guildMu.Unlock()
-	id := s.char.ID
-	g := guildOfChar[id]
-	if g == nil || g.members[id] == nil || g.Country != s.faction ||
-		g.BuyHouse == 0 || g.UseHouse != 1 {
-		return 0
-	}
-	return g.ID
-}
-
 // A configured house destination automatically requires the user's own
 // operational house, regardless of which item references the destination.
 func (s *Session) resolveTeleportRune(index int16) (uint16, [3]float32, uint32, string) {
@@ -75,7 +62,7 @@ func (s *Session) resolveTeleportRune(index int16) (uint16, [3]float32, uint32, 
 	switch z.CreateType {
 	case "":
 	case guildHouseCreateType:
-		guildID = s.activeGuildHouse()
+		guildID, _ = s.guildHouseEntry()
 		if guildID == 0 {
 			return 0, [3]float32{}, 0, "Your guild house is not active."
 		}
@@ -161,19 +148,14 @@ func (s *Session) tickTeleportRune(now time.Time) {
 		// until applyTeleport has registered this occupant.
 		instanceExpiryMu.Lock()
 		defer instanceExpiryMu.Unlock()
-		if s.activeGuildHouse() != guildID {
+		if current, _ := s.guildHouseEntry(); current != guildID {
 			s.refuseTeleportRune("Your guild house is not active.")
 			return
 		}
-		zone, ok := findInstance(mapID, guildID)
+		zone, ok := s.guildHouseInstance(mapID, guildID)
 		if !ok {
-			var err error
-			zone, err = createInstance(mapID, guildID)
-			if err != nil {
-				s.logErr("open guild house for teleport rune", err)
-				s.refuseTeleportRune("Your guild house is unavailable.")
-				return
-			}
+			s.refuseTeleportRune("Your guild house is unavailable.")
+			return
 		}
 		delete(instanceExpiry, zone)
 		mapID = zone
@@ -191,5 +173,5 @@ func (s *Session) tickTeleportRune(now time.Time) {
 		s.itemCooldowns[def.ReqIg] = now
 	}
 	s.send(buildUseItemResult(s.char.ID, &spent), "teleport rune used")
-	s.applyTeleport(mapID, dest[0], dest[1], dest[2], "teleport rune")
+	s.teleportTo(mapID, dest[0], dest[1], dest[2], "teleport rune", false)
 }

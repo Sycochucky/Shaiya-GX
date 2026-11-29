@@ -25,7 +25,9 @@ Travel takes five seconds and consumes the rune only after the destination
 is validated and the transfer is saved. The server checks the current
 character's faction, map permissions and ground at the configured point.
 A guild house destination opens or reuses the member's private guild instance
-when the guild has purchased and enabled its house.
+when the guild has purchased and enabled its house. Configured portals and
+gatekeepers to the same map also use that guild's instance. This does not
+change the installed portal routes or rune destinations.
 
 Migration 22 updates the five original server item definitions. To synchronize
 an existing client's native Item.SData, apply this CSV with `cmd/itempatch`

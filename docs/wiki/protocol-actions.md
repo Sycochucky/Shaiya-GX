@@ -1784,7 +1784,7 @@ Declarations: [packet.CharacterEnteredPortal](../../server/internal/packet/packe
 
 **C→S receive adapters:** [dispatch (server/internal/world/dispatch.go)](../../server/internal/world/dispatch.go#L219)
 
-**S→C serializers:** [buildPortalResult (server/internal/world/partyzone.go)](../../server/internal/world/partyzone.go#L95)
+**S→C serializers:** [buildPortalResult (server/internal/world/partyzone.go)](../../server/internal/world/partyzone.go#L106)
 
 **Client receive paths:** [applyWorldPacket (internal/app/world_packets.go)](../../internal/app/world_packets.go#L58)
 
@@ -1794,7 +1794,7 @@ These are the exact source serializers/decoders. Parameter names and assignments
 
 <details><summary>buildPortalResult — server/internal/world/partyzone.go</summary>
 
-[Source definition](../../server/internal/world/partyzone.go#L95)
+[Source definition](../../server/internal/world/partyzone.go#L106)
 
 **Field operations in source order** — `w.U8(index)` → `w.U8(result)`.
 
