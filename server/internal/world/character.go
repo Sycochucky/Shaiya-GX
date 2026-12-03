@@ -217,6 +217,8 @@ func (e *EquipmentStats) addItemDef(itemType uint8, d *db.ItemDef) {
 // realType is GetItemRType (0x004bdad0): item types grouped by family.
 func realType(t uint8) uint8 { return itemtype.Real(t) }
 
+func isRangedWeaponFamily(family uint8) bool { return family == 11 || family == 13 || family == 14 }
+
 // GetEquipmentStats sums every bag-0 item, its gems and craft bonuses.
 func GetEquipmentStats(items []db.Item) EquipmentStats {
 	defs := db.MustDefs()
@@ -253,7 +255,7 @@ func GetEquipmentStats(items []db.Item) EquipmentStats {
 			e.AttackAttr = itemElement(it, d)
 			rt := realType(it.Type)
 			e.WeaponType = rt
-			e.RangedWeapon = rt == 11 || rt == 13 || rt == 14
+			e.RangedWeapon = isRangedWeaponFamily(rt)
 		}
 		if it.Slot == 1 {
 			e.DefenseAttr = itemElement(it, d)

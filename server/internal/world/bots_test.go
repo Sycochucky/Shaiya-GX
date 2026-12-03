@@ -9,17 +9,23 @@ import (
 	"github.com/Spelunkern/Shaiya-GX/server/internal/db"
 )
 
-func TestWorldBotsNativeTrafficAndIsolation(t *testing.T) {
+func testBotWire(t *testing.T) *botWire {
+	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	link, err := openBotWire(listener)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer link.close()
+	t.Cleanup(link.close)
+	return link
+}
+
+func TestWorldBotsNativeTrafficAndIsolation(t *testing.T) {
+	link := testBotWire(t)
 	ch := db.Character{ID: 701, MapID: 7, CurrentHP: 9000}
 	s1, p1 := gmWireSession(t, ch, true)
 	ch.ID++
@@ -67,5 +73,79 @@ func TestWorldBotsNativeTrafficAndIsolation(t *testing.T) {
 	expect(proto.SkillUseNoTarget)
 	if a.bots[2].char.CurrentHP <= 1200 || s2.char.CurrentHP != 9000 {
 		t.Fatal("heal affected the wrong character")
+	}
+}
+
+func TestWorldBotsFightAtBowRange(t *testing.T) {
+	defs := db.MustDefs()
+	archer := worldBot{wire: testBotWire(t), char: db.Character{
+		ID: 101, Class: 3, Race: 1, Level: defs.LevelCap, CurrentHP: botHealth,
+	}}
+	if err := archer.equip(defs, newBotEquipment(defs)); err != nil {
+		t.Fatal(err)
+	}
+	archer.skills = nil
+	weapon, ok := equippedWeaponCombat(archer.items)
+	if !ok || weapon.Range < 8 {
+		t.Fatalf("expected an equipped bow weapon with at least eight units of reach: %+v", weapon)
+	}
+	a := &worldBotArena{bots: []worldBot{archer, {faction: 1, char: db.Character{ID: 102, PosX: 4, CurrentHP: botHealth}}}}
+	now := time.Unix(100, 0)
+	a.advance(0, now)
+	if a.failed || a.bots[1].char.CurrentHP >= botHealth || a.bots[0].char.PosX != 0 {
+		t.Fatal("the archer should fire from outside melee range without walking in first")
+	}
+	a.advance(0, now.Add(botTick))
+	if x := a.bots[0].char.PosX; x >= 0 || x < -botHomeRange {
+		t.Fatalf("the archer did not make room within its home area: x=%v", x)
+	}
+}
+
+func TestWorldBotsHealMostWoundedAllyDuringLull(t *testing.T) {
+	a := &worldBotArena{bots: []worldBot{
+		{wire: testBotWire(t), target: -1, char: db.Character{ID: 211, CurrentHP: botHealth}, skills: []*db.SkillDef{{SkillID: 14, SkillLevel: 1, TypeEffect: typeEffectHeal}}},
+		{faction: 1, char: db.Character{ID: 212}},
+		{char: db.Character{ID: 213, PosX: 1, CurrentHP: 9000}},
+		{faction: 1, char: db.Character{ID: 214}},
+		{char: db.Character{ID: 215, PosX: 3, CurrentHP: 2000}},
+		{faction: 1, char: db.Character{ID: 216}},
+		{char: db.Character{ID: 217, PosX: 20, CurrentHP: 1000}},
+	}}
+	a.advance(0, time.Unix(100, 0))
+	if a.failed || a.bots[2].char.CurrentHP != 9000 || a.bots[4].char.CurrentHP != 2900 || a.bots[6].char.CurrentHP != 1000 {
+		t.Fatalf("healing missed the most wounded ally in reach: %d, %d, %d", a.bots[2].char.CurrentHP, a.bots[4].char.CurrentHP, a.bots[6].char.CurrentHP)
+	}
+}
+
+func TestWorldBotsRespectSkillReuse(t *testing.T) {
+	ch := db.Character{ID: 310, MapID: 7}
+	s, packets := gmWireSession(t, ch, false)
+	viewer := &ConnectedPlayer{CharacterID: ch.ID, mapID: ch.MapID, out: s.out}
+	a := &worldBotArena{
+		bots: []worldBot{
+			{wire: testBotWire(t), char: db.Character{ID: 311, MapID: ch.MapID, CurrentHP: botHealth}, skills: []*db.SkillDef{{SkillID: 1, SkillLevel: 1, TypeEffect: typeEffectAttack, ResetTimeSeconds: 12}}},
+			{faction: 1, char: db.Character{ID: 312, MapID: ch.MapID, PosX: 1, CurrentHP: botHealth}},
+		},
+		visible: map[*ConnectedPlayer]*botObserver{viewer: {visible: []bool{true, true}}},
+	}
+	start := time.Unix(100, 0)
+	for _, step := range []struct {
+		after time.Duration
+		want  proto.Opcode
+	}{
+		{0, proto.SkillUseNoTarget},
+		{2 * time.Second, proto.CharacterUserAutoAttack},
+		{12 * time.Second, proto.SkillUseNoTarget},
+	} {
+		a.advance(0, start.Add(step.after))
+		a.flush()
+		select {
+		case body := <-packets:
+			if got := proto.Op(body); got != step.want {
+				t.Fatalf("at %v, got opcode %x, want %x", step.after, got, step.want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("no attack at %v", step.after)
+		}
 	}
 }

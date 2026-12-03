@@ -77,12 +77,14 @@ use green system-chat style 4 (`#33FF33`), including refusals.
 On GX World configured to listen on loopback, `/bots 1` through `/bots 1000`
 replaces the current group with the requested number of bots around the GM.
 The count is split between Light and Fury, with at most one extra Light bot
-for an odd count. Opposing bots deploy in nearby pairs, keep a short distance
-in melee and stay within five world units of their spawn point when chasing.
-Allies can heal one another. Bots wear matching five-piece armor sets for
-their faction and class. Their class-appropriate weapons carry a +10 enchant,
-so the normal weapon effects can be measured in a crowd. Bots also use skills
-for their class and revive near their original position.
+for an odd count. Opposing bots deploy in nearby pairs and move within five
+world units of their spawn point. Melee bots close in, while bots with ranged
+weapons use the weapon's reach and make room when crowded. Healing skills
+target the most wounded ally in reach, even between fights. Bots wear matching
+five-piece armor sets for their faction and class. Their weapons carry a +10
+enchant so the normal weapon effects can be measured in a crowd. Bots use
+their class skills with the configured reuse delays and revive near their
+original position.
 
 Nearby players receive normal World updates. Large groups appear in batches over several ticks. Combat targets
 are limited to bots, and the bots have no accounts or persistent characters.

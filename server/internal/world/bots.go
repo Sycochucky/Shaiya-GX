@@ -12,6 +12,7 @@ import (
 
 	"github.com/Spelunkern/Shaiya-GX/internal/mapgeometry"
 	"github.com/Spelunkern/Shaiya-GX/internal/proto"
+	"github.com/Spelunkern/Shaiya-GX/internal/skilltiming"
 	"github.com/Spelunkern/Shaiya-GX/server/internal/config"
 	"github.com/Spelunkern/Shaiya-GX/server/internal/db"
 	"github.com/Spelunkern/Shaiya-GX/server/internal/packet"
@@ -21,6 +22,7 @@ const botHealth = 12000
 const botTick = 100 * time.Millisecond
 const botHomeRange = 5
 const botMeleeSpacing = 2.15
+const botMeleeAttackRange = 2.6
 
 type worldBot struct {
 	castAt             time.Time
@@ -32,6 +34,8 @@ type worldBot struct {
 	faction            uint8
 	items              []db.Item
 	skills             []*db.SkillDef
+	skillCooldowns     map[uint16]time.Time
+	rangedReach        float32
 	target             int
 	nextAction, revive time.Time
 }
@@ -165,6 +169,9 @@ func (b *worldBot) equip(defs *db.Defs, gear *botEquipment) error {
 	}
 	armor := loadout.armor[rand.IntN(len(loadout.armor))]
 	weapon := loadout.weapons[rand.IntN(len(loadout.weapons))]
+	if isRangedWeaponFamily(realType(weapon.Type)) {
+		b.rangedReach = float32(weapon.Range)
+	}
 	for slot, item := range armor {
 		b.items = append(b.items, botItem(item, uint8(slot)))
 	}
@@ -228,32 +235,36 @@ func (a *worldBotArena) advance(i int, now time.Time) {
 			}
 		}
 	}
-	if b.target < 0 {
-		return
-	}
 	target := b.target
-	t := &a.bots[target]
-	dx, dz := t.char.PosX-b.char.PosX, t.char.PosZ-b.char.PosZ
-	distance := float32(math.Hypot(float64(dx), float64(dz)))
-	dir := uint16(int(math.Atan2(float64(dx), float64(dz)) * 65536 / (2 * math.Pi)))
+	var dx, dz, distance float32
+	if target >= 0 {
+		t := &a.bots[target].char
+		dx, dz = t.PosX-b.char.PosX, t.PosZ-b.char.PosZ
+		distance = float32(math.Hypot(float64(dx), float64(dz)))
+	}
+	reach := max(b.rangedReach, botMeleeAttackRange)
 	if !now.Before(b.nextAction) {
 		for _, slot := range rand.Perm(len(b.skills)) {
 			skill := b.skills[slot]
+			if now.Before(b.skillCooldowns[skill.SkillID]) {
+				continue
+			}
 			k := target
 			if skill.TypeEffect == typeEffectHeal {
 				k = -1
+				lowestHP := uint32(botHealth - 900 + 1)
+				healRange := float32(max(skill.AttackRange, 8))
 				for j := int(b.faction); j < len(a.bots); j += 2 {
-					ally := &a.bots[j]
-					if i == j || ally.char.CurrentHP == 0 || ally.char.CurrentHP > botHealth-900 {
+					ally := &a.bots[j].char
+					if i == j || ally.CurrentHP == 0 || ally.CurrentHP >= lowestHP {
 						continue
 					}
-					ax, az := ally.char.PosX-b.char.PosX, ally.char.PosZ-b.char.PosZ
-					if ax*ax+az*az <= float32(max(skill.AttackRange, 8))*float32(max(skill.AttackRange, 8)) {
-						k = j
-						break
+					ax, az := ally.PosX-b.char.PosX, ally.PosZ-b.char.PosZ
+					if ax*ax+az*az <= healRange*healRange {
+						k, lowestHP = j, ally.CurrentHP
 					}
 				}
-			} else if distance > float32(max(skill.AttackRange, 3)) {
+			} else if target < 0 || distance > float32(max(skill.AttackRange, 3)) {
 				continue
 			}
 			if k < 0 {
@@ -262,19 +273,33 @@ func (a *worldBotArena) advance(i int, now time.Time) {
 			a.applyRequest(i, proto.UseSkillPacket(uint8(slot), a.bots[k].char.ID, true), k, now)
 			return
 		}
-		if distance < 2.6 {
-			a.applyRequest(i, proto.UserAttackPacket(t.char.ID), target, now)
+		if target >= 0 && distance < reach {
+			a.applyRequest(i, proto.UserAttackPacket(a.bots[target].char.ID), target, now)
 			return
 		}
 	}
-	if distance > botMeleeSpacing {
-		step := min(.44, distance-botMeleeSpacing)
-		from := mapgeometry.Position{b.char.PosX, b.char.PosY, b.char.PosZ}
-		p := mapgeometry.Position{from[0] + dx/distance*step, from[1], from[2] + dz/distance*step}
-		hx, hz := p[0]-b.home[0], p[2]-b.home[2]
-		if p != from && hx*hx+hz*hz <= botHomeRange*botHomeRange {
-			a.applyRequest(i, proto.MovePacket(1, dir, p[0], p[1], p[2]), -1, now)
-		}
+	if distance == 0 {
+		return
+	}
+	spacing := float32(botMeleeSpacing)
+	ranged := b.rangedReach > botMeleeAttackRange
+	if ranged {
+		spacing = max(spacing, reach-1)
+	}
+	var step float32
+	switch {
+	case distance > spacing:
+		step = min(.44, distance-spacing)
+	case ranged && distance < spacing-1:
+		step = max(-.44, distance-spacing+1)
+	default:
+		return
+	}
+	x, z := b.char.PosX+dx/distance*step, b.char.PosZ+dz/distance*step
+	hx, hz := x-b.home[0], z-b.home[2]
+	if (x != b.char.PosX || z != b.char.PosZ) && hx*hx+hz*hz <= botHomeRange*botHomeRange {
+		dir := uint16(int(math.Atan2(float64(dx*step), float64(dz*step)) * 65536 / (2 * math.Pi)))
+		a.applyRequest(i, proto.MovePacket(1, dir, x, b.char.PosY, z), -1, now)
 	}
 }
 
@@ -312,6 +337,9 @@ func (a *worldBotArena) applyRequest(i int, payload []byte, target int, now time
 				return
 			}
 			skill = b.skills[slot]
+			if now.Before(b.skillCooldowns[skill.SkillID]) {
+				return
+			}
 		}
 		if r.U32() != t.char.ID || r.Err() != nil {
 			return
@@ -341,6 +369,14 @@ func (a *worldBotArena) resolveAttack(i, target int, skill *db.SkillDef, now tim
 	heal := skill != nil && skill.TypeEffect == typeEffectHeal
 	if heal != (b.faction == t.faction) {
 		return
+	}
+	if skill != nil {
+		if reuse := skilltiming.ReuseSeconds(skill.ResetTimeSeconds); reuse != 0 {
+			if b.skillCooldowns == nil {
+				b.skillCooldowns = make(map[uint16]time.Time)
+			}
+			b.skillCooldowns[skill.SkillID] = now.Add(time.Duration(reuse) * time.Second)
+		}
 	}
 
 	if heal {
